@@ -1,6 +1,5 @@
 const std = @import("std");
 const v4l2 = @import("v4l2");
-const clap = @import("clap");
 
 const print = std.debug.print;
 
@@ -61,8 +60,8 @@ fn list_inputs(dev: v4l2.Device) !void {
     }
 }
 
-fn list_devices() !void {
-    var paths = try v4l2.PathIterator.init();
+fn list_devices(io: std.Io) !void {
+    var paths = try v4l2.PathIterator.init(io);
     defer paths.deinit();
     while (try paths.next_index()) |path| {
         try list_device(path);
@@ -86,48 +85,29 @@ pub fn list_device(n: u8) !void {
 
 pub fn list_controls(dev: v4l2.Device) !void {
     print("Controls:\n", .{});
-    const controls = v4l2.Controls.init(dev);
-    var it = controls.iterator();
+    var it = dev.iterControls();
     while (try it.next()) |control| {
-        print("  #{} name='{s}' type={s} flags={f}\n", .{ control.id, control.name, @tagName(control.type), control.flags });
+        if (control.type == .ctrl_class) {
+            print("  {s}:\n", .{control.name});
+            continue;
+        }
+        print("    #{} name='{s}' type={s}", .{ control.id, control.name, @tagName(control.type) });
+        if (control.canGetValue()) {
+            print(" value={}", .{dev.getControlValue(control.id) catch -99999});
+        }
         if (control.type == .menu) {
-            print("    menu=[", .{});
+            print(" options = [", .{});
             var options = dev.iterMenu(control.id);
             while (try options.next()) |option| {
-                print("\"{s}\", ", .{option.m.name});
+                print("{s}, ", .{option.m.name});
             }
-            print("]\n", .{});
+            print("]", .{});
         }
-        if (v4l2.Controls.canGetValue(control)) {
-            print("    value={}\n", .{controls.getValue(control.id) catch -99999});
-        }
+        print("\n", .{});
     }
 }
 
-pub fn main() !void {
-    var gpa = std.heap.DebugAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
-
-    const params = comptime clap.parseParamsComptime(
-        \\-h, --help             Display this help and exit.
-        \\-d, --device <u8>      Device number
-        \\--log-level <level>    Log level
-    );
-
-    const parsers = .{
-        .u8 = clap.parsers.int(u8, 0),
-        .level = clap.parsers.enumeration(std.log.Level),
-    };
-    var res = try clap.parse(clap.Help, &params, parsers, .{
-        .allocator = allocator,
-    });
-    defer res.deinit();
-
-    if (res.args.help != 0) {
-        return clap.helpToFile(.stderr(), clap.Help, &params, .{});
-    }
-
-    //const n = res.args.device orelse 0;
-    try list_devices();
+pub fn main(init: std.process.Init) !void {
+    try v4l2.device_paths(init.io, init.gpa);
+    //try list_devices(init.io);
 }

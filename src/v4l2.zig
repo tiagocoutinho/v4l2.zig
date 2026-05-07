@@ -22,6 +22,7 @@ pub const Capture = @import("./Capture.zig");
 pub const Frame = @import("./Frame.zig");
 pub const Controls = @import("./Controls.zig");
 
+pub const device_paths = func.device_paths;
 pub const Fd = func.Fd;
 
 pub const open = func.open;

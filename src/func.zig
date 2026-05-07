@@ -3,7 +3,7 @@ const v4l2 = @import("./v4l2.zig");
 const ioctllib = @import("./ioctl.zig");
 
 pub const Fd = std.posix.fd_t;
-const Dir = std.fs.Dir;
+const Dir = std.Io.Dir;
 const linux = std.os.linux;
 const PREFIX = "/dev/video";
 const IOC = v4l2.IOC;
@@ -47,11 +47,14 @@ pub fn f64ToRational(x: f64) struct { numerator: u32, denominator: u32 } {
 }
 
 pub fn open(path: []const u8) !Fd {
-    return std.posix.open(path, .{ .ACCMODE = .RDWR, .NONBLOCK = false }, 0o664);
+    const path0 = try std.posix.toPosixPath(path);
+    const perm: linux.mode_t = 0o664;
+    const dir = std.os.linux.AT.FDCWD;
+    return std.posix.openatZ(dir, &path0, .{ .ACCMODE = .RDWR, .NONBLOCK = false }, perm);
 }
 
 pub fn close(fd: Fd) void {
-    std.posix.close(fd);
+    _ = std.os.linux.close(fd);
 }
 
 pub fn getIndex(path: []const u8) !u8 {
@@ -267,12 +270,14 @@ pub fn getInputInfo(fd: Fd, index: u32) !v4l2.Input {
 }
 
 pub const PathIterator = struct {
+    io: std.Io,
     dir: Dir,
     iterator: Dir.Iterator,
 
-    pub fn init() !PathIterator {
-        var dir = try std.fs.openDirAbsolute("/dev", .{ .iterate = true, .access_sub_paths = true });
+    pub fn init(io: std.Io) !PathIterator {
+        var dir = try std.Io.Dir.openDirAbsolute(io, "/dev", .{ .iterate = true, .access_sub_paths = false, .follow_symlinks = false });
         return PathIterator{
+            .io = io,
             .dir = dir,
             .iterator = dir.iterate(),
         };
@@ -295,13 +300,13 @@ pub const PathIterator = struct {
     }
 
     pub fn deinit(self: *PathIterator) void {
-        self.dir.close();
+        self.dir.close(self.io);
     }
 
     /// Returns the next V4L2 device path or null if no more devices are found.
     /// The caller is responsible for freeing the returned path.
     pub fn next_entry(self: *PathIterator) !?Dir.Entry {
-        while (try self.iterator.next()) |entry| {
+        while (try self.iterator.next(self.io)) |entry| {
             if (is_video(entry)) {
                 return entry;
             }
@@ -311,6 +316,7 @@ pub const PathIterator = struct {
 
     pub fn next_name(self: *PathIterator) !?[]const u8 {
         const entry = try self.next_entry() orelse return null;
+
         return entry.name;
     }
 
@@ -324,3 +330,15 @@ pub const PathIterator = struct {
         return try std.fmt.parseUnsigned(u8, name["video".len..], 10);
     }
 };
+
+pub fn device_paths(io: std.Io, allocator: std.mem.Allocator) !void {
+    const dir = try std.Io.Dir.openDirAbsolute(io, "/dev", .{ .iterate = true, .access_sub_paths = false, .follow_symlinks = false });
+    defer dir.close(io);
+    var walk = try Dir.walkSelectively(dir, allocator);
+    defer walk.deinit();
+    while (try walk.next(io)) |entry| {
+        if (std.mem.startsWith(u8, entry.path, "video")) {
+            std.debug.print("{s} {s}\n", .{ entry.basename, entry.path });
+        }
+    }
+}

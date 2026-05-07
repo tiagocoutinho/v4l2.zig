@@ -135,6 +135,14 @@ pub fn munmap(self: Capture, data: []u8) void {
     return self.device.munmap(data);
 }
 
+pub fn read(self: Capture, buf: []u8) !Frame {
+    const n = try std.posix.read(self.device.fd, buf);
+    var buff: Buffer = undefined;
+    const fmt: Format = undefined;
+    buff.bytesused = @intCast(n);
+    return .{.buffer = buff, .data = buf[0..n], .fmt = fmt};
+}
+
 /// Helper tagged union for the different memory acquisition modes
 /// Currently only mmap and userptr are supported
 pub const MemoryMode = union(v4l2.Memory) {
